@@ -286,7 +286,7 @@
                     <tbody id="vacationTableBody">
                         <tr>
                             <td><input type="date" onchange="calculateAll(); updateVacationHelper(this, 0)"></td>
-                            <td><input type="number" step="0.01" placeholder="-40" onchange="calculateAll()" oninput="calculateAll()"></td>
+                            <td><input type="number" step="0.01" placeholder="40" onchange="calculateAll()" oninput="calculateAll()"></td>
                             <td class="balance-cell" id="before1">-</td>
                             <td class="balance-cell" id="after1">-</td>
                             <td><button class="clear-btn" onclick="clearRow(0)">Clear</button></td>
@@ -320,6 +320,55 @@
     </div>
 
     <script>
+        const MS_PER_DAY = 86400000;
+        const SICK_ACCRUAL_RATE = 6;
+
+        // Parse 'YYYY-MM-DD' or Date into local midnight (avoids UTC shift bugs)
+        function parseLocalDate(dateInput) {
+            if (dateInput instanceof Date) {
+                return new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate());
+            }
+            if (typeof dateInput === 'string') {
+                const parts = dateInput.split('-');
+                if (parts.length === 3) {
+                    return new Date(
+                        parseInt(parts[0], 10),
+                        parseInt(parts[1], 10) - 1,
+                        parseInt(parts[2], 10)
+                    );
+                }
+            }
+            const fallback = new Date(dateInput);
+            return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+        }
+
+        function getTodayLocal() {
+            const now = new Date();
+            return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        }
+
+        function formatIsoDate(date) {
+            const d = parseLocalDate(date);
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+
+        // DST-safe whole-day difference (dateB - dateA)
+        function diffDays(dateA, dateB) {
+            const a = parseLocalDate(dateA);
+            const b = parseLocalDate(dateB);
+            const utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+            const utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+            return Math.round((utcB - utcA) / MS_PER_DAY);
+        }
+
+        function addDays(date, days) {
+            const d = parseLocalDate(date);
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+        }
+
         // Load saved data on page load
         window.onload = function() {
             loadData();
@@ -335,87 +384,66 @@
 
         // Function to calculate floating holiday allocation
         function calculateFloatingHolidays() {
-            const referencePayday = getReferencePayday();
-            const currentYear = new Date().getFullYear();
+            const currentYear = getTodayLocal().getFullYear();
             const floatingHolidayInfo = document.getElementById('floatingHolidayInfo');
-            
-            // Find first payday of the year
-            let firstPaydayOfYear = null;
-            for (let i = -26; i <= 26; i++) { // Check about a year back and forward
-                const payday = new Date(referencePayday);
-                payday.setDate(referencePayday.getDate() + (i * 14));
-                
-                if (payday.getFullYear() === currentYear) {
-                    if (!firstPaydayOfYear || payday < firstPaydayOfYear) {
-                        firstPaydayOfYear = payday;
-                    }
-                }
-            }
-            
-            // Find Juneteenth (June 19th) and the payday ON or first AFTER it
-            const juneteenth = new Date(currentYear, 5, 19); // June 19th
-            let paydayOnOrAfterJuneteenth = null;
-            
-            for (let i = 0; i <= 52; i++) {
-                const payday = new Date(referencePayday);
-                payday.setDate(referencePayday.getDate() + (i * 14));
-                
-                if (payday >= juneteenth && payday.getFullYear() === currentYear) {
-                    paydayOnOrAfterJuneteenth = payday;
-                    break;
-                }
-            }
-            
+
+            // First payday of the current year
+            const jan1 = new Date(currentYear, 0, 1);
+            const firstPaydayOfYear = getNextPayday(jan1);
+
+            // Juneteenth (June 19th) and the payday ON or first AFTER it
+            const juneteenth = new Date(currentYear, 5, 19);
+            const paydayOnOrAfterJuneteenth = getNextPayday(juneteenth);
+
             // Create info text
             let infoText = '';
-            if (firstPaydayOfYear) {
-                const firstPaydayFormatted = firstPaydayOfYear.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric' 
+            if (firstPaydayOfYear && firstPaydayOfYear.getFullYear() === currentYear) {
+                const firstPaydayFormatted = firstPaydayOfYear.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric'
                 });
                 infoText += `40 hrs added ${firstPaydayFormatted} (first payday)`;
             }
-            
-            if (paydayOnOrAfterJuneteenth) {
-                const juneteenthPaydayFormatted = paydayOnOrAfterJuneteenth.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric' 
+
+            if (paydayOnOrAfterJuneteenth && paydayOnOrAfterJuneteenth.getFullYear() === currentYear) {
+                const juneteenthPaydayFormatted = paydayOnOrAfterJuneteenth.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric'
                 });
                 if (infoText) infoText += ' • ';
-                
-                // Check if it's exactly on Juneteenth or after
-                if (paydayOnOrAfterJuneteenth.getTime() === juneteenth.getTime()) {
+
+                if (diffDays(juneteenth, paydayOnOrAfterJuneteenth) === 0) {
                     infoText += `8 hrs added ${juneteenthPaydayFormatted} (on Juneteenth)`;
                 } else {
                     infoText += `8 hrs added ${juneteenthPaydayFormatted} (first payday on/after Juneteenth)`;
                 }
             }
-            
+
             floatingHolidayInfo.textContent = infoText || 'Floating holidays: 40 hrs (Jan) + 8 hrs (on/after Juneteenth)';
         }
 
-        // Function to calculate accrual group based on hire date (vacation only now)
-        function calculateAccrualGroup() {
+        // Function to calculate accrual group based on hire date (vacation only)
+        function calculateAccrualGroup(autoSelect = true, shouldRecalculate = true) {
             const hireDate = document.getElementById('hireDate').value;
             const yearsElement = document.getElementById('yearsOfService');
             const accrualSelect = document.getElementById('accrualGroup');
-            
+
             if (!hireDate) {
                 yearsElement.textContent = '';
                 return;
             }
-            
-            const hire = new Date(hireDate);
-            const currentYear = new Date().getFullYear();
+
+            const hire = parseLocalDate(hireDate);
+            const currentYear = getTodayLocal().getFullYear();
             const hireYear = hire.getFullYear();
-            
+
             // Calculate years of service (starts at beginning of year)
             const yearsOfService = currentYear - hireYear + 1; // +1 because you start year 1 immediately
-            
-            // Determine vacation accrual group (sick leave removed)
+
+            // Determine vacation accrual group
             let accrualValue = '3.7'; // Default to first 4 years
             let groupName = 'First 4 years';
-            
+
             if (yearsOfService >= 30) {
                 accrualValue = '9.5';
                 groupName = 'Begin 30th';
@@ -441,65 +469,70 @@
                 accrualValue = '5.24';
                 groupName = 'Begin 5th - 10th';
             }
-            
+
             // Update the display
             yearsElement.textContent = `Year ${yearsOfService} of service → ${groupName} (${accrualValue} hrs/period vacation)`;
             yearsElement.style.color = '#2d5a2d';
             yearsElement.style.fontWeight = 'bold';
-            
-            // Auto-select the correct accrual group
-            accrualSelect.value = accrualValue;
-            
-            // Update floating holiday info
-            calculateFloatingHolidays();
-            
-            // Recalculate everything
-            calculateAll();
+
+            // Auto-select the correct accrual group unless preserving a saved override on load
+            if (autoSelect) {
+                accrualSelect.value = accrualValue;
+            }
+
+            if (shouldRecalculate) {
+                calculateFloatingHolidays();
+                calculateAll();
+            }
         }
 
         // Get the reference payday (either saved or default)
         function getReferencePayday() {
             const saved = localStorage.getItem('referencePayday');
             if (saved) {
-                // Create date in local timezone to avoid UTC conversion issues
-                const parts = saved.split('-');
-                return new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
-            } else {
-                // Default: Friday August 22, 2025 - create in local timezone
-                return new Date(2025, 7, 22); // Month is 0-indexed, so 7 = August
+                return parseLocalDate(saved);
             }
+            // Default: Friday, August 22, 2025 (local midnight)
+            return new Date(2025, 7, 22);
         }
 
-        // Get the accrual date (Sunday before payday)
+        // Get the accrual date (Sunday before Friday payday = 5 days earlier)
         function getAccrualDateFromPayday(paydayDate) {
-            const payday = new Date(paydayDate);
-            const accrualDate = new Date(payday);
-            accrualDate.setDate(payday.getDate() - 2); // Sunday is 2 days before Tuesday payday
-            return accrualDate;
+            return addDays(paydayDate, -5);
         }
 
-        // Get reference accrual date (Sunday before reference payday)
+        // Get reference accrual date (Sunday before reference Friday payday)
         function getReferenceAccrualDate() {
-            const referencePayday = getReferencePayday();
-            return getAccrualDateFromPayday(referencePayday);
+            return getAccrualDateFromPayday(getReferencePayday());
+        }
+
+        // Count accrual Sundays in the half-open interval (fromDate, toDate]
+        // Positive if toDate > fromDate, negative if toDate < fromDate
+        function countAccrualPeriods(fromDate, toDate) {
+            const refAccrual = getReferenceAccrualDate();
+            const d1 = diffDays(refAccrual, fromDate);
+            const d2 = diffDays(refAccrual, toDate);
+            return Math.floor(d2 / 14) - Math.floor(d1 / 14);
         }
 
         // Check if payday schedule seems accurate
         function checkPaydayAccuracy() {
+            if (sessionStorage.getItem('calibrationDismissed') === 'true') {
+                return;
+            }
+
             const referencePayday = getReferencePayday();
-            const today = new Date();
-            const daysSinceReference = Math.floor((today - referencePayday) / (1000 * 60 * 60 * 24));
-            
+            const today = getTodayLocal();
+            const daysSinceReference = diffDays(referencePayday, today);
+
             // If reference payday is more than 6 months old, suggest recalibration
             if (daysSinceReference > 180) {
                 const calibrationDiv = document.getElementById('paydayCalibration');
                 if (calibrationDiv) {
                     calibrationDiv.style.display = 'block';
-                    // Suggest a likely recent payday
                     const periodsElapsed = Math.floor(daysSinceReference / 14);
-                    const suggestedPayday = new Date(referencePayday);
-                    suggestedPayday.setDate(suggestedPayday.getDate() + (periodsElapsed * 14));
-                    document.getElementById('newReferencePayday').value = suggestedPayday.toISOString().split('T')[0];
+                    const suggestedPayday = addDays(referencePayday, periodsElapsed * 14);
+                    document.getElementById('newReferencePayday').value = formatIsoDate(suggestedPayday);
                 }
             }
         }
@@ -509,15 +542,25 @@
             const newPayday = document.getElementById('newReferencePayday').value;
             if (newPayday) {
                 localStorage.setItem('referencePayday', newPayday);
+                sessionStorage.removeItem('calibrationDismissed');
                 document.getElementById('paydayCalibration').style.display = 'none';
-                
+
                 // Refresh all payday-dependent displays
+                calculateFloatingHolidays();
                 generatePaydayList();
                 generateThreePaycheckMonths();
+                checkPaydayStatus();
                 calculateAll();
                 updateDateHelpers();
-                
-                // Show success message
+
+                // Refresh vacation row helpers too
+                document.querySelectorAll('#vacationTableBody tr:nth-child(odd)').forEach((row, index) => {
+                    const dateInput = row.querySelector('input[type="date"]');
+                    if (dateInput && dateInput.value) {
+                        updateVacationHelper(dateInput, index);
+                    }
+                });
+
                 alert('✅ Payday schedule updated successfully!');
             }
         }
@@ -525,138 +568,126 @@
         // Dismiss calibration prompt
         function dismissCalibration() {
             document.getElementById('paydayCalibration').style.display = 'none';
-            // Remember that user dismissed it for this session
             sessionStorage.setItem('calibrationDismissed', 'true');
         }
 
         // Function to add a new vacation row
-        function addVacationRow() {
+        function addVacationRow(shouldCalculate = true) {
             vacationRowCount++;
             const tableBody = document.getElementById('vacationTableBody');
-            
+
             // Create data row
             const dataRow = document.createElement('tr');
             dataRow.innerHTML = `
                 <td><input type="date" onchange="calculateAll(); updateVacationHelper(this, ${vacationRowCount - 1})"></td>
-                <td><input type="number" step="0.01" placeholder="-${Math.floor(Math.random() * 40) + 8}" onchange="calculateAll()" oninput="calculateAll()"></td>
+                <td><input type="number" step="0.01" placeholder="40" onchange="calculateAll()" oninput="calculateAll()"></td>
                 <td class="balance-cell" id="before${vacationRowCount}">-</td>
                 <td class="balance-cell" id="after${vacationRowCount}">-</td>
                 <td><button class="clear-btn" onclick="clearRow(${vacationRowCount - 1})">Clear</button></td>
             `;
-            
+
             // Create helper row
             const helperRow = document.createElement('tr');
             helperRow.innerHTML = `
                 <td colspan="5"><small id="vacationHelper${vacationRowCount}" style="color: #666; font-size: 0.8rem;"></small></td>
             `;
-            
+
             tableBody.appendChild(dataRow);
             tableBody.appendChild(helperRow);
-            
-            calculateAll();
+
+            if (shouldCalculate) {
+                calculateAll();
+            }
         }
 
         // Function to remove the last vacation row
         function removeLastVacationRow() {
             if (vacationRowCount <= 1) return; // Always keep at least 1 row
-            
+
             const tableBody = document.getElementById('vacationTableBody');
-            
+
             // Remove the last helper row
             tableBody.removeChild(tableBody.lastElementChild);
             // Remove the last data row
             tableBody.removeChild(tableBody.lastElementChild);
-            
+
             vacationRowCount--;
             calculateAll();
         }
 
-        // Function to check if a date is a payday
+        // Function to check if a date is a payday (past or future)
         function isPayday(date) {
-            const referencePayday = getReferencePayday();
-            const checkDate = new Date(date);
-            const daysDiff = (checkDate - referencePayday) / (1000 * 60 * 60 * 24);
-            return daysDiff % 14 === 0 && daysDiff >= 0;
+            const daysDiff = diffDays(getReferencePayday(), date);
+            return ((daysDiff % 14) + 14) % 14 === 0;
         }
 
-        // Function to find previous payday before a given date
+        // Function to find previous payday on or before a given date
         function getPreviousPayday(date) {
             const referencePayday = getReferencePayday();
-            const checkDate = new Date(date);
-            const daysDiff = (checkDate - referencePayday) / (1000 * 60 * 60 * 24);
-            const periodsBack = Math.floor(daysDiff / 14);
-            const prevPayday = new Date(referencePayday);
-            prevPayday.setDate(prevPayday.getDate() + (periodsBack * 14));
-            return prevPayday;
+            const daysDiff = diffDays(referencePayday, date);
+            const periods = Math.floor(daysDiff / 14);
+            return addDays(referencePayday, periods * 14);
         }
 
-        // Function to find next payday after a given date
+        // Function to find next payday on or after a given date
         function getNextPayday(date) {
             const referencePayday = getReferencePayday();
-            const checkDate = new Date(date);
-            const daysDiff = (checkDate - referencePayday) / (1000 * 60 * 60 * 24);
-            const periodsAhead = Math.ceil(daysDiff / 14);
-            const nextPayday = new Date(referencePayday);
-            nextPayday.setDate(nextPayday.getDate() + (periodsAhead * 14));
-            return nextPayday;
+            const daysDiff = diffDays(referencePayday, date);
+            const periods = Math.ceil(daysDiff / 14);
+            return addDays(referencePayday, periods * 14);
         }
 
-        // Function to generate payday reference list
+        // Function to generate upcoming payday reference list (anchored to today)
         function generatePaydayList() {
-            const referencePayday = getReferencePayday();
+            const today = getTodayLocal();
+            const firstUpcoming = getNextPayday(today);
             const paydayList = document.getElementById('paydayList');
             let html = '<div><strong>Upcoming Paydays:</strong></div>';
-            
-            // Show next 8 upcoming paydays
-            for (let i = 1; i <= 8; i++) {
-                const payday = new Date(referencePayday);
-                payday.setDate(referencePayday.getDate() + (i * 14));
-                
-                const formatted = payday.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric', 
-                    year: 'numeric' 
+
+            for (let i = 0; i < 8; i++) {
+                const payday = addDays(firstUpcoming, i * 14);
+                const formatted = payday.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric'
                 });
-                html += `<div style="padding: 5px; background: #e6f3ff; border-radius: 4px; margin: 2px 0; font-weight: 500;">• ${formatted}</div>`;
+                const isToday = diffDays(today, payday) === 0;
+                html += `<div style="padding: 5px; background: #e6f3ff; border-radius: 4px; margin: 2px 0; font-weight: 500;">• ${formatted}${isToday ? ' (Today)' : ''}</div>`;
             }
-            
+
             paydayList.innerHTML = html;
         }
 
-        // Function to find months with 3 paychecks
+        // Function to find the next 2 upcoming months with 3 paychecks
         function generateThreePaycheckMonths() {
-            const referencePayday = getReferencePayday();
-            const today = new Date();
+            const today = getTodayLocal();
+            const currentMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+            const firstPayday = getNextPayday(currentMonthStart);
             const threePaycheckElement = document.getElementById('threePaycheckMonths');
             const monthCounts = {};
             const monthPaydays = {};
-            
-            // Generate paydays for the next 24 months to ensure we find future 3-paycheck months
-            for (let i = 0; i <= 52; i++) { // 52 pay periods = ~2 years
-                const payday = new Date(referencePayday);
-                payday.setDate(payday.getDate() + (i * 14));
-                
-                // Only look at future dates
-                if (payday >= today) {
-                    const monthKey = `${payday.getFullYear()}-${payday.getMonth()}`; // Year-Month key
-                    const monthName = payday.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-                    
-                    if (!monthCounts[monthKey]) {
-                        monthCounts[monthKey] = 0;
-                        monthPaydays[monthKey] = {
-                            name: monthName,
-                            dates: []
-                        };
-                    }
-                    monthCounts[monthKey]++;
-                    monthPaydays[monthKey].dates.push(payday.getDate());
+
+            // Scan ~2.5 years forward from the start of the current month
+            for (let i = 0; i <= 65; i++) {
+                const payday = addDays(firstPayday, i * 14);
+                const monthKey = `${payday.getFullYear()}-${String(payday.getMonth() + 1).padStart(2, '0')}`;
+                const monthName = payday.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+                if (!monthCounts[monthKey]) {
+                    monthCounts[monthKey] = 0;
+                    monthPaydays[monthKey] = {
+                        name: monthName,
+                        dates: []
+                    };
                 }
+                monthCounts[monthKey]++;
+                monthPaydays[monthKey].dates.push(payday.getDate());
             }
-            
-            // Find the next 2 months with 3 paychecks
+
+            // Find the next 2 months with 3 paychecks (zero-padded keys sort chronologically)
             const threePaycheckMonths = [];
-            const sortedMonthKeys = Object.keys(monthCounts).sort(); // Sort chronologically
-            
+            const sortedMonthKeys = Object.keys(monthCounts).sort();
+
             for (const monthKey of sortedMonthKeys) {
                 if (monthCounts[monthKey] === 3) {
                     const dates = monthPaydays[monthKey].dates.sort((a, b) => a - b);
@@ -664,14 +695,13 @@
                         month: monthPaydays[monthKey].name,
                         dates: dates
                     });
-                    
-                    // Only show next 2
+
                     if (threePaycheckMonths.length === 2) {
                         break;
                     }
                 }
             }
-            
+
             // Display the results
             if (threePaycheckMonths.length === 0) {
                 threePaycheckElement.innerHTML = '<div style="padding: 10px; background: #f8f9fa; border-radius: 6px; color: #666;">No upcoming months have 3 paychecks in the next 2 years.</div>';
@@ -693,32 +723,32 @@
         function checkPaydayStatus() {
             const checkDate = document.getElementById('checkDate').value;
             const statusElement = document.getElementById('paydayStatus');
-            
+
             if (!checkDate) {
                 statusElement.innerHTML = '';
                 return;
             }
-            
+
             if (isPayday(checkDate)) {
                 statusElement.innerHTML = '<div style="color: #2d5a2d; font-weight: bold; margin-bottom: 5px;">🎉 This is a payday!</div>';
             } else {
                 const prevPayday = getPreviousPayday(checkDate);
                 const nextPayday = getNextPayday(checkDate);
-                
-                const prevFormatted = prevPayday.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric', 
-                    year: 'numeric' 
+
+                const prevFormatted = prevPayday.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric'
                 });
-                const nextFormatted = nextPayday.toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric', 
-                    year: 'numeric' 
+                const nextFormatted = nextPayday.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric'
                 });
-                
-                const daysToPrev = Math.abs(Math.ceil((new Date(checkDate) - prevPayday) / (1000 * 60 * 60 * 24)));
-                const daysToNext = Math.ceil((nextPayday - new Date(checkDate)) / (1000 * 60 * 60 * 24));
-                
+
+                const daysToPrev = diffDays(prevPayday, checkDate);
+                const daysToNext = diffDays(checkDate, nextPayday);
+
                 statusElement.innerHTML = `
                     <div style="margin-bottom: 5px;"><strong>📅 Previous payday:</strong> ${prevFormatted} (${daysToPrev} days ago)</div>
                     <div><strong>📅 Next payday:</strong> ${nextFormatted} (${daysToNext} days away)</div>
@@ -730,7 +760,7 @@
         function updateDateHelpers() {
             const targetDate = document.getElementById('targetDate').value;
             const targetHelper = document.getElementById('targetDateHelper');
-            
+
             if (targetDate) {
                 if (isPayday(targetDate)) {
                     targetHelper.textContent = '🎉 This is a payday!';
@@ -738,11 +768,11 @@
                     targetHelper.style.fontWeight = 'bold';
                 } else {
                     const nextPayday = getNextPayday(targetDate);
-                    const formatted = nextPayday.toLocaleDateString('en-US', { 
-                        month: 'short', 
-                        day: 'numeric' 
+                    const formatted = nextPayday.toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric'
                     });
-                    const daysDiff = Math.ceil((nextPayday - new Date(targetDate)) / (1000 * 60 * 60 * 24));
+                    const daysDiff = diffDays(targetDate, nextPayday);
                     targetHelper.textContent = `Next payday: ${formatted} (${daysDiff} days away)`;
                     targetHelper.style.color = '#666';
                     targetHelper.style.fontWeight = 'normal';
@@ -756,7 +786,7 @@
         function updateVacationHelper(input, index) {
             const helperElement = document.getElementById(`vacationHelper${index + 1}`);
             const date = input.value;
-            
+
             if (date) {
                 if (isPayday(date)) {
                     helperElement.textContent = '🎉 This vacation is on a payday!';
@@ -764,18 +794,22 @@
                     helperElement.style.fontWeight = 'bold';
                 } else {
                     const nextPayday = getNextPayday(date);
-                    const formatted = nextPayday.toLocaleDateString('en-US', { 
-                        month: 'short', 
-                        day: 'numeric' 
+                    const formatted = nextPayday.toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric'
                     });
-                    const daysDiff = Math.ceil((nextPayday - new Date(date)) / (1000 * 60 * 60 * 24));
-                    
-                    // Check if vacation is near accrual date (Sunday before payday)
+                    const daysDiff = diffDays(date, nextPayday);
+
+                    // Check if vacation is near accrual date (Sunday before Friday payday)
                     const accrualDate = getAccrualDateFromPayday(nextPayday);
-                    const daysToAccrual = Math.ceil((accrualDate - new Date(date)) / (1000 * 60 * 60 * 24));
-                    
+                    const daysToAccrual = diffDays(date, accrualDate);
+
                     if (Math.abs(daysToAccrual) <= 1) {
-                        helperElement.textContent = `💰 Vacation near accrual date! Next payday: ${formatted}`;
+                        const accrualFormatted = accrualDate.toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric'
+                        });
+                        helperElement.textContent = `💰 Vacation near accrual date (Sun ${accrualFormatted})! Next payday: ${formatted}`;
                         helperElement.style.color = '#2d5a2d';
                         helperElement.style.fontWeight = 'bold';
                     } else {
@@ -794,12 +828,15 @@
             const currentBalance = parseFloat(document.getElementById('currentBalance').value) || 0;
             const compTime = parseFloat(document.getElementById('compTime').value) || 0;
             const floatingHoliday = parseFloat(document.getElementById('floatingHoliday').value) || 0;
+            const sickTimeRaw = document.getElementById('sickTime').value;
+            const sickTime = parseFloat(sickTimeRaw) || 0;
             const targetDate = document.getElementById('targetDate').value;
-            
+            const today = getTodayLocal();
+
             // Calculate total starting balance
             let totalBalance = currentBalance;
             let balanceDisplay = currentBalance.toFixed(2);
-            
+
             if (compTime > 0) {
                 totalBalance += compTime;
                 balanceDisplay += ` (+${compTime.toFixed(2)}c)`;
@@ -808,104 +845,89 @@
                 totalBalance += floatingHoliday;
                 balanceDisplay += ` (+${floatingHoliday.toFixed(2)}fh)`;
             }
-            
-            // Calculate projected balance for target date
+
+            // Calculate projected balance for target date using actual accrual Sundays
+            let targetProjectedBalance = null;
+            const projectedEl = document.getElementById('projectedBalance');
             if (targetDate) {
-                const today = new Date();
-                const target = new Date(targetDate);
-                const daysDiff = (target - today) / (1000 * 60 * 60 * 24);
-                const payPeriods = Math.floor(Math.abs(daysDiff) / 14);
-                
-                let projectedBalance, accruedHours;
-                if (daysDiff >= 0) {
-                    // Future date
-                    accruedHours = payPeriods * accrualRate;
-                    projectedBalance = totalBalance + accruedHours;
-                    document.getElementById('projectedBalance').innerHTML = 
-                        `Projected Balance: <strong>${projectedBalance.toFixed(2)} hours</strong><br>
-                         <small>Base: ${balanceDisplay} + (${payPeriods} periods × ${accrualRate} hrs = +${accruedHours.toFixed(2)} hrs)</small>`;
+                const target = parseLocalDate(targetDate);
+                const payPeriods = countAccrualPeriods(today, target);
+                const accruedHours = payPeriods * accrualRate;
+                targetProjectedBalance = totalBalance + accruedHours;
+
+                const sickLine = sickTimeRaw !== ''
+                    ? `<br><small>🏥 Projected Sick Time: ${(sickTime + payPeriods * SICK_ACCRUAL_RATE).toFixed(2)} hrs (${payPeriods >= 0 ? '+' : ''}${(payPeriods * SICK_ACCRUAL_RATE).toFixed(2)} hrs)</small>`
+                    : '';
+
+                if (diffDays(today, target) >= 0) {
+                    projectedEl.innerHTML =
+                        `Projected Balance: <strong>${targetProjectedBalance.toFixed(2)} hours</strong><br>
+                         <small>Base: ${balanceDisplay} + (${payPeriods} accrual period${payPeriods === 1 ? '' : 's'} × ${accrualRate} hrs = +${accruedHours.toFixed(2)} hrs)</small>${sickLine}`;
                 } else {
-                    // Past date
-                    accruedHours = -(payPeriods * accrualRate);
-                    projectedBalance = totalBalance + accruedHours;
-                    document.getElementById('projectedBalance').innerHTML = 
-                        `Balance on ${targetDate}: <strong>${projectedBalance.toFixed(2)} hours</strong><br>
-                         <small>Base: ${balanceDisplay} - (${payPeriods} periods × ${accrualRate} hrs = ${accruedHours.toFixed(2)} hrs)</small>`;
+                    const absPeriods = Math.abs(payPeriods);
+                    projectedEl.innerHTML =
+                        `Balance on ${targetDate}: <strong>${targetProjectedBalance.toFixed(2)} hours</strong><br>
+                         <small>Base: ${balanceDisplay} - (${absPeriods} accrual period${absPeriods === 1 ? '' : 's'} × ${accrualRate} hrs = ${accruedHours.toFixed(2)} hrs)</small>${sickLine}`;
                 }
+            } else {
+                projectedEl.textContent = 'Enter information above to see projected balance';
             }
 
             // Calculate vacation balances
-            const vacationRows = document.querySelectorAll('#vacationTableBody tr:nth-child(odd)'); // Only get data rows, not helper rows
-            
+            const vacationRows = document.querySelectorAll('#vacationTableBody tr:nth-child(odd)');
+
             // Get all vacation entries and sort by date
             let vacations = [];
             vacationRows.forEach((row, index) => {
                 const dateInput = row.querySelector('input[type="date"]');
                 const hoursInput = row.querySelector('input[type="number"]');
-                
+
                 if (dateInput.value) {
+                    const parsedHours = parseFloat(hoursInput.value);
                     vacations.push({
                         index: index,
-                        date: new Date(dateInput.value),
-                        hours: parseFloat(hoursInput.value) || 0,
+                        date: parseLocalDate(dateInput.value),
+                        // Always subtract hours used regardless of sign entered
+                        hoursUsed: Number.isFinite(parsedHours) ? Math.abs(parsedHours) : 0,
                         row: row
                     });
                 }
             });
-            
-            // Sort vacations by date
+
+            // Sort vacations chronologically
             vacations.sort((a, b) => a.date - b.date);
-            
-            // Calculate balances for each vacation sequentially
-            let cumulativeBalance = totalBalance; // Start with total balance including comp/fh
-            const today = new Date();
-            
-            vacations.forEach((vacation, vacIndex) => {
-                const daysDiff = (vacation.date - today) / (1000 * 60 * 60 * 24);
-                const payPeriods = Math.floor(Math.abs(daysDiff) / 14);
-                
-                // Calculate accrual from today (or last vacation date) to this vacation
-                let accruedHours;
-                if (vacIndex === 0) {
-                    // First vacation - calculate from today
-                    if (daysDiff >= 0) {
-                        accruedHours = payPeriods * accrualRate;
-                    } else {
-                        accruedHours = -(payPeriods * accrualRate);
-                    }
-                    cumulativeBalance = totalBalance + accruedHours;
-                } else {
-                    // Subsequent vacations - calculate from previous vacation date using accrual schedule
-                    const prevVacation = vacations[vacIndex - 1];
-                    const daysBetween = (vacation.date - prevVacation.date) / (1000 * 60 * 60 * 24);
-                    const periodsBetween = Math.floor(daysBetween / 14);
-                    accruedHours = periodsBetween * accrualRate;
-                    cumulativeBalance += accruedHours;
-                }
-                
-                const balanceAfter = cumulativeBalance + vacation.hours; // hours should be negative for usage
-                
+
+            // Calculate balances for each vacation sequentially using exact accrual Sundays
+            let cumulativeBalance = totalBalance;
+            let prevDate = today;
+
+            vacations.forEach((vacation) => {
+                const periods = countAccrualPeriods(prevDate, vacation.date);
+                const accruedHours = periods * accrualRate;
+                cumulativeBalance += accruedHours;
+
+                const balanceAfter = cumulativeBalance - vacation.hoursUsed;
+
                 const beforeCell = document.getElementById(`before${vacation.index + 1}`);
                 const afterCell = document.getElementById(`after${vacation.index + 1}`);
-                
+
                 if (beforeCell && afterCell) {
                     beforeCell.textContent = cumulativeBalance.toFixed(2);
                     afterCell.textContent = balanceAfter.toFixed(2);
-                    
+
                     // Color coding
                     beforeCell.className = cumulativeBalance < 0 ? 'balance-cell negative' : 'balance-cell';
                     afterCell.className = balanceAfter < 0 ? 'balance-cell negative' : 'balance-cell';
                 }
-                
-                // Update cumulative balance for next iteration
+
                 cumulativeBalance = balanceAfter;
+                prevDate = vacation.date;
             });
-            
+
             // Clear unused rows
             vacationRows.forEach((row, index) => {
                 const dateInput = row.querySelector('input[type="date"]');
-                const hoursInput = row.querySelector('input[type="number"]');
-                
+
                 if (!dateInput.value) {
                     const beforeCell = document.getElementById(`before${index + 1}`);
                     const afterCell = document.getElementById(`after${index + 1}`);
@@ -920,24 +942,19 @@
 
             // Calculate final running total
             if (vacations.length > 0) {
-                // Use the final cumulative balance from the last vacation
                 document.getElementById('runningTotal').textContent = `${cumulativeBalance.toFixed(2)} hours`;
-            } else if (targetDate) {
-                const projectedText = document.getElementById('projectedBalance').textContent;
-                const match = projectedText.match(/([\d.-]+) hours/);
-                if (match) {
-                    document.getElementById('runningTotal').textContent = `${parseFloat(match[1]).toFixed(2)} hours`;
-                }
+            } else if (targetProjectedBalance !== null) {
+                document.getElementById('runningTotal').textContent = `${targetProjectedBalance.toFixed(2)} hours`;
             } else {
                 document.getElementById('runningTotal').textContent = `${totalBalance.toFixed(2)} hours`;
             }
-            
+
             // Save data
             saveData();
         }
 
         function clearRow(rowIndex) {
-            const rows = document.querySelectorAll('#vacationTableBody tr:nth-child(odd)'); // Get data rows only
+            const rows = document.querySelectorAll('#vacationTableBody tr:nth-child(odd)');
             if (rows[rowIndex]) {
                 const row = rows[rowIndex];
                 row.querySelector('input[type="date"]').value = '';
@@ -959,8 +976,8 @@
                 vacationRowCount: vacationRowCount,
                 vacations: []
             };
-            
-            document.querySelectorAll('#vacationTableBody tr:nth-child(odd)').forEach((row, index) => {
+
+            document.querySelectorAll('#vacationTableBody tr:nth-child(odd)').forEach((row) => {
                 const dateInput = row.querySelector('input[type="date"]');
                 const hoursInput = row.querySelector('input[type="number"]');
                 data.vacations.push({
@@ -968,11 +985,10 @@
                     hours: hoursInput.value
                 });
             });
-            
+
             try {
                 localStorage.setItem('vacationCalculatorData', JSON.stringify(data));
             } catch (e) {
-                // Handle storage errors gracefully
                 console.log('Could not save data to local storage');
             }
         }
@@ -989,19 +1005,14 @@
                     document.getElementById('floatingHoliday').value = data.floatingHoliday || '';
                     document.getElementById('sickTime').value = data.sickTime || '';
                     document.getElementById('targetDate').value = data.targetDate || '';
-                    
-                    // Calculate accrual group from hire date if available
-                    if (data.hireDate) {
-                        calculateAccrualGroup();
-                    }
-                    
-                    // Restore the correct number of vacation rows
+
+                    // Restore the correct number of vacation rows before calculating/saving
                     if (data.vacationRowCount && data.vacationRowCount > 1) {
                         for (let i = vacationRowCount; i < data.vacationRowCount; i++) {
-                            addVacationRow();
+                            addVacationRow(false);
                         }
                     }
-                    
+
                     if (data.vacations) {
                         const rows = document.querySelectorAll('#vacationTableBody tr:nth-child(odd)');
                         data.vacations.forEach((vacation, index) => {
@@ -1016,9 +1027,13 @@
                             }
                         });
                     }
+
+                    // Show years-of-service label without clobbering a saved manual accrualGroup
+                    if (data.hireDate) {
+                        calculateAccrualGroup(!data.accrualGroup, false);
+                    }
                 }
             } catch (e) {
-                // Handle loading errors gracefully
                 console.log('Could not load saved data');
             }
         }
