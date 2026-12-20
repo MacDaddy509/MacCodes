@@ -1263,6 +1263,36 @@
             el.textContent = parts.join(' • ');
         }
 
+        // Completed full years as of asOfDate (increments on hire-date anniversary)
+        function getCompletedYears(hireDate, asOfDate = getTodayLocal()) {
+            const hire = parseLocalDate(hireDate);
+            const asOf = parseLocalDate(asOfDate);
+            let completed = asOf.getFullYear() - hire.getFullYear();
+            const hadAnniversary =
+                asOf.getMonth() > hire.getMonth() ||
+                (asOf.getMonth() === hire.getMonth() && asOf.getDate() >= hire.getDate());
+            if (!hadAnniversary) {
+                completed -= 1;
+            }
+            return Math.max(0, completed);
+        }
+
+        // Current 1-indexed year of service (Year 1 starts on hireDate, Year 20 starts on 19th anniversary)
+        function getYearsOfService(hireDate, asOfDate = getTodayLocal()) {
+            return getCompletedYears(hireDate, asOfDate) + 1;
+        }
+
+        // Exact anniversary start date for a 1-indexed milestone year (e.g., Year 20 = hireYear + 19)
+        function getMilestoneStartDate(hireDate, milestoneYear) {
+            const hire = parseLocalDate(hireDate);
+            const targetYear = hire.getFullYear() + (milestoneYear - 1);
+            const candidate = new Date(targetYear, hire.getMonth(), hire.getDate());
+            if (hire.getMonth() === 1 && hire.getDate() === 29 && candidate.getMonth() !== 1) {
+                return new Date(targetYear, 1, 28);
+            }
+            return candidate;
+        }
+
         function getTierForYears(yearsOfService) {
             let current = ACCRUAL_TIERS[0];
             for (const tier of ACCRUAL_TIERS) {
@@ -1300,10 +1330,8 @@
                 return;
             }
 
-            const hire = parseLocalDate(hireDate);
             const today = getTodayLocal();
-            const hireYear = hire.getFullYear();
-            const yearsOfService = today.getFullYear() - hireYear + 1;
+            const yearsOfService = getYearsOfService(hireDate, today);
             const currentTier = getTierForYears(yearsOfService);
             const upcomingTiers = ACCRUAL_TIERS.filter(t => t.minYear > yearsOfService);
 
@@ -1326,8 +1354,7 @@
             }
 
             const next = upcomingTiers[0];
-            const startYear = hireYear + next.minYear - 1;
-            const startDate = new Date(startYear, 0, 1);
+            const startDate = getMilestoneStartDate(hireDate, next.minYear);
             const daysUntil = diffDays(today, startDate);
             const firstAccrualSunday = getNextAccrualDate(startDate);
             const currentRateNum = parseFloat(currentTier.rate);
@@ -1349,12 +1376,13 @@
                     <div class="milestone-list">
                         <div class="milestone-list-label">Future Milestones</div>
                         ${laterTiers.map(t => {
-                            const yr = hireYear + t.minYear - 1;
+                            const mDate = getMilestoneStartDate(hireDate, t.minYear);
+                            const mDateFmt = mDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
                             return `
                                 <div class="milestone-item">
                                     <div class="milestone-item-left">
                                         <span class="milestone-item-title">${t.label} (Year ${t.minYear})</span>
-                                        <span class="milestone-item-date">Starts Jan 1, ${yr}</span>
+                                        <span class="milestone-item-date">Starts ${mDateFmt}</span>
                                     </div>
                                     <span class="pill pill-neutral num">${parseFloat(t.rate).toFixed(2)} hrs</span>
                                 </div>
@@ -1394,8 +1422,7 @@
                 return;
             }
 
-            const hire = parseLocalDate(hireDate);
-            const yearsOfService = getTodayLocal().getFullYear() - hire.getFullYear() + 1;
+            const yearsOfService = getYearsOfService(hireDate);
             const tier = getTierForYears(yearsOfService);
 
             yearsEl.textContent = `Year ${yearsOfService} • ${tier.shortLabel}`;
