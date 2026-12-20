@@ -578,6 +578,106 @@
             border-color: var(--rose-border);
         }
 
+        /* Accrual Milestone Notecard */
+        .milestone-highlight {
+            padding: 14px 15px;
+            border-radius: var(--radius-md);
+            background: var(--accent-soft);
+            border: 1px solid var(--accent-border);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .milestone-top {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .milestone-date {
+            font-size: 1.25rem;
+            font-weight: 750;
+            letter-spacing: -0.02em;
+            color: var(--text);
+        }
+
+        .milestone-rate-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+
+        .milestone-rate-row strong {
+            color: var(--accent);
+        }
+
+        .milestone-sub {
+            font-size: 12px;
+            color: var(--text-muted);
+            padding-top: 6px;
+            border-top: 1px solid var(--accent-border);
+        }
+
+        .milestone-list {
+            margin-top: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .milestone-list-label {
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-muted);
+            margin-bottom: 2px;
+        }
+
+        .milestone-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: var(--radius-sm);
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            font-size: 12.5px;
+        }
+
+        .milestone-item-left {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .milestone-item-title {
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .milestone-item-date {
+            font-size: 11.5px;
+            color: var(--text-muted);
+        }
+
+        .milestone-empty {
+            padding: 14px;
+            border-radius: var(--radius-md);
+            background: var(--surface-2);
+            border: 1px dashed var(--border-strong);
+            color: var(--text-muted);
+            font-size: 13px;
+            text-align: center;
+        }
+
         /* Payday Grid */
         .payday-grid {
             display: grid;
@@ -924,6 +1024,20 @@
 
             <!-- Right Reference Column -->
             <div class="col-stack">
+                <!-- Accrual Milestone Notecard -->
+                <section class="card" aria-label="Next accrual milestone">
+                    <div class="card-header">
+                        <h2 class="card-title">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                            Next Accrual Milestone
+                        </h2>
+                        <span id="milestoneCountdownPill" class="pill pill-accent" style="display: none;"></span>
+                    </div>
+                    <div id="accrualMilestoneCard">
+                        <div class="milestone-empty">Enter your Hire Date to see when your next accrual tier begins.</div>
+                    </div>
+                </section>
+
                 <!-- Payday Checker -->
                 <section class="card">
                     <div class="card-header">
@@ -974,6 +1088,17 @@
         const SICK_ACCRUAL_RATE = 6;
         const STORAGE_KEY = 'vacationCalculatorData';
         const THEME_KEY = 'vacationCalculatorTheme';
+        const ACCRUAL_TIERS = [
+            { minYear: 1,  rate: '3.7',  label: 'First 4 years',     shortLabel: 'First 4 yrs' },
+            { minYear: 5,  rate: '5.24', label: 'Begin 5th – 10th',  shortLabel: '5th–10th yr' },
+            { minYear: 11, rate: '5.55', label: 'Begin 11th',        shortLabel: '11th yr' },
+            { minYear: 12, rate: '5.85', label: 'Begin 12th',        shortLabel: '12th yr' },
+            { minYear: 13, rate: '6.16', label: 'Begin 13th',        shortLabel: '13th+ yr' },
+            { minYear: 15, rate: '6.78', label: 'Begin 15th – 19th', shortLabel: '15th–19th yr' },
+            { minYear: 20, rate: '8.32', label: 'Begin 20th',        shortLabel: '20th+ yr' },
+            { minYear: 25, rate: '9',    label: 'Begin 25th',        shortLabel: '25th+ yr' },
+            { minYear: 30, rate: '9.5',  label: 'Begin 30th',        shortLabel: '30th+ yr' }
+        ];
 
         // Parse 'YYYY-MM-DD' or Date into local midnight (avoids UTC shift bugs)
         function parseLocalDate(dateInput) {
@@ -1138,6 +1263,125 @@
             el.textContent = parts.join(' • ');
         }
 
+        function getTierForYears(yearsOfService) {
+            let current = ACCRUAL_TIERS[0];
+            for (const tier of ACCRUAL_TIERS) {
+                if (yearsOfService >= tier.minYear) {
+                    current = tier;
+                }
+            }
+            return current;
+        }
+
+        function formatCountdown(days) {
+            if (days <= 0) return 'Active now';
+            if (days === 1) return 'Tomorrow';
+            if (days < 60) return `In ${days} days`;
+            const years = Math.floor(days / 365);
+            const remDays = days % 365;
+            if (years >= 1) {
+                const months = Math.round(remDays / 30);
+                if (months === 12) return `In ${years + 1} yrs`;
+                return months > 0 ? `In ${years} yr${years === 1 ? '' : 's'}, ${months} mo` : `In ${years} yr${years === 1 ? '' : 's'}`;
+            }
+            const months = Math.round(days / 30);
+            return `In ~${months} mo`;
+        }
+
+        function updateAccrualMilestones() {
+            const hireDate = document.getElementById('hireDate').value;
+            const container = document.getElementById('accrualMilestoneCard');
+            const pill = document.getElementById('milestoneCountdownPill');
+            if (!container || !pill) return;
+
+            if (!hireDate) {
+                pill.style.display = 'none';
+                container.innerHTML = '<div class="milestone-empty">Enter your Hire Date to see when your next accrual tier begins.</div>';
+                return;
+            }
+
+            const hire = parseLocalDate(hireDate);
+            const today = getTodayLocal();
+            const hireYear = hire.getFullYear();
+            const yearsOfService = today.getFullYear() - hireYear + 1;
+            const currentTier = getTierForYears(yearsOfService);
+            const upcomingTiers = ACCRUAL_TIERS.filter(t => t.minYear > yearsOfService);
+
+            if (upcomingTiers.length === 0) {
+                pill.textContent = 'Max Tier';
+                pill.className = 'pill pill-emerald';
+                pill.style.display = 'inline-flex';
+                container.innerHTML = `
+                    <div class="milestone-highlight" style="background: var(--emerald-soft); border-color: var(--emerald-border);">
+                        <div class="milestone-top">
+                            <span class="milestone-date" style="color: var(--emerald-text);">Top Accrual Tier Reached</span>
+                        </div>
+                        <div class="milestone-rate-row">
+                            <span>Year ${yearsOfService} of service •</span>
+                            <strong class="num" style="color: var(--emerald-text);">${parseFloat(currentTier.rate).toFixed(2)} hrs/period</strong>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            const next = upcomingTiers[0];
+            const startYear = hireYear + next.minYear - 1;
+            const startDate = new Date(startYear, 0, 1);
+            const daysUntil = diffDays(today, startDate);
+            const firstAccrualSunday = getNextAccrualDate(startDate);
+            const currentRateNum = parseFloat(currentTier.rate);
+            const nextRateNum = parseFloat(next.rate);
+            const rateGain = nextRateNum - currentRateNum;
+            const yearlyGain = rateGain * 26;
+
+            const startFormatted = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            const accrualFormatted = firstAccrualSunday.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+
+            pill.textContent = formatCountdown(daysUntil);
+            pill.className = daysUntil <= 45 ? 'pill pill-emerald' : 'pill pill-accent';
+            pill.style.display = 'inline-flex';
+
+            let laterHtml = '';
+            const laterTiers = upcomingTiers.slice(1);
+            if (laterTiers.length > 0) {
+                laterHtml = `
+                    <div class="milestone-list">
+                        <div class="milestone-list-label">Future Milestones</div>
+                        ${laterTiers.map(t => {
+                            const yr = hireYear + t.minYear - 1;
+                            return `
+                                <div class="milestone-item">
+                                    <div class="milestone-item-left">
+                                        <span class="milestone-item-title">${t.label} (Year ${t.minYear})</span>
+                                        <span class="milestone-item-date">Starts Jan 1, ${yr}</span>
+                                    </div>
+                                    <span class="pill pill-neutral num">${parseFloat(t.rate).toFixed(2)} hrs</span>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+            }
+
+            container.innerHTML = `
+                <div class="milestone-highlight">
+                    <div class="milestone-top">
+                        <span class="milestone-date">${startFormatted}</span>
+                        <span class="pill pill-emerald num">+${rateGain.toFixed(2)} hrs/period</span>
+                    </div>
+                    <div class="milestone-rate-row num">
+                        <span>Start of <strong>Year ${next.minYear}</strong> (${next.label}):</span>
+                        <span>${currentRateNum.toFixed(2)} → <strong>${nextRateNum.toFixed(2)} hrs/period</strong></span>
+                    </div>
+                    <div class="milestone-sub num">
+                        First accrual at new rate: <strong>${accrualFormatted}</strong> • +${yearlyGain.toFixed(2)} hrs/yr
+                    </div>
+                </div>
+                ${laterHtml}
+            `;
+        }
+
         function calculateAccrualGroup(autoSelect = true, shouldRecalculate = true) {
             const hireDate = document.getElementById('hireDate').value;
             const yearsEl = document.getElementById('yearsOfService');
@@ -1146,27 +1390,20 @@
             if (!hireDate) {
                 yearsEl.style.display = 'none';
                 yearsEl.textContent = '';
+                updateAccrualMilestones();
                 return;
             }
 
             const hire = parseLocalDate(hireDate);
             const yearsOfService = getTodayLocal().getFullYear() - hire.getFullYear() + 1;
+            const tier = getTierForYears(yearsOfService);
 
-            let accrualValue = '3.7';
-            let groupName = 'First 4 yrs';
-            if (yearsOfService >= 30) { accrualValue = '9.5'; groupName = '30th+ yr'; }
-            else if (yearsOfService >= 25) { accrualValue = '9'; groupName = '25th+ yr'; }
-            else if (yearsOfService >= 20) { accrualValue = '8.32'; groupName = '20th+ yr'; }
-            else if (yearsOfService >= 15) { accrualValue = '6.78'; groupName = '15th–19th yr'; }
-            else if (yearsOfService >= 13) { accrualValue = '6.16'; groupName = '13th+ yr'; }
-            else if (yearsOfService >= 12) { accrualValue = '5.85'; groupName = '12th yr'; }
-            else if (yearsOfService >= 11) { accrualValue = '5.55'; groupName = '11th yr'; }
-            else if (yearsOfService >= 5) { accrualValue = '5.24'; groupName = '5th–10th yr'; }
-
-            yearsEl.textContent = `Year ${yearsOfService} • ${groupName}`;
+            yearsEl.textContent = `Year ${yearsOfService} • ${tier.shortLabel}`;
             yearsEl.style.display = 'inline-flex';
 
-            if (autoSelect) accrualSelect.value = accrualValue;
+            if (autoSelect) accrualSelect.value = tier.rate;
+            updateAccrualMilestones();
+
             if (shouldRecalculate) {
                 calculateFloatingHolidays();
                 calculateAll();
@@ -1581,6 +1818,7 @@
 
         function refreshAllDisplays() {
             updateScheduleKpi();
+            updateAccrualMilestones();
             calculateFloatingHolidays();
             generatePaydayList();
             generateThreePaycheckMonths();
